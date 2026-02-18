@@ -1,0 +1,25 @@
+# --- OS Build Artifacts ---
+*.iso
+*.bin
+*.elf
+*.o
+*.d
+iso_root/
+
+# --- Bootloader & Firmware ---
+# If you keep the limine binaries in your repo, ignore the 
+# generated config/system files in the root.
+limine.sys
+ovmf/
+OVMF_VARS.fd
+
+# --- QEMU & Debugging ---
+serial.log
+qemu.log
+*.gdb
+
+# --- System / IDE ---
+.DS_Store
+.vscode/
+.idea/
+*.swp
