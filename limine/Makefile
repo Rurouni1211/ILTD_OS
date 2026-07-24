@@ -1,38 +1,123 @@
-CC ?= cc
-STRIP ?= strip
-INSTALL ?= ./install-sh
+CC := clang
+LD := ld.lld
 
-PREFIX ?= /usr/local
+CFLAGS := -std=gnu11 -O2 -g -Wall -Wextra -Wpedantic -Werror \
+	-ffreestanding -fno-stack-protector -fno-stack-check -fno-lto \
+	-fno-pic -fno-pie -m64 -march=x86-64 -mno-red-zone \
+	-mcmodel=kernel -mno-mmx -mno-sse -mno-sse2 -Ikernel
 
-CFLAGS ?= -g -O2 -pipe
+ASFLAGS := -g -ffreestanding -fno-pic -fno-pie -m64 -mno-red-zone
 
-.PHONY: all
-all: limine
+LDFLAGS := -m elf_x86_64 -nostdlib -static \
+	-z max-page-size=0x1000 \
+	-T kernel/linker.ld
 
-.PHONY: install
-install: all
-	$(INSTALL) -d '$(DESTDIR)$(PREFIX)/share'
-	$(INSTALL) -d '$(DESTDIR)$(PREFIX)/share/limine'
-	$(INSTALL) -m 644 limine-bios.sys '$(DESTDIR)$(PREFIX)/share/limine/'
-	$(INSTALL) -m 644 limine-bios-cd.bin '$(DESTDIR)$(PREFIX)/share/limine/'
-	$(INSTALL) -m 644 limine-uefi-cd.bin '$(DESTDIR)$(PREFIX)/share/limine/'
-	$(INSTALL) -m 644 limine-bios-pxe.bin '$(DESTDIR)$(PREFIX)/share/limine/'
-	$(INSTALL) -m 644 BOOTX64.EFI '$(DESTDIR)$(PREFIX)/share/limine/'
-	$(INSTALL) -m 644 BOOTIA32.EFI '$(DESTDIR)$(PREFIX)/share/limine/'
-	$(INSTALL) -m 644 BOOTAA64.EFI '$(DESTDIR)$(PREFIX)/share/limine/'
-	$(INSTALL) -m 644 BOOTRISCV64.EFI '$(DESTDIR)$(PREFIX)/share/limine/'
-	$(INSTALL) -d '$(DESTDIR)$(PREFIX)/include'
-	$(INSTALL) -m 644 limine.h '$(DESTDIR)$(PREFIX)/include/'
-	$(INSTALL) -d '$(DESTDIR)$(PREFIX)/bin'
-	$(INSTALL) limine '$(DESTDIR)$(PREFIX)/bin/'
+BUILD := build
+ISO_ROOT := $(BUILD)/iso_root
+KERNEL := $(BUILD)/kernel.elf
+ISO := $(BUILD)/ILTD_OS.iso
+LIMINE := $(BUILD)/limine
 
-.PHONY: install-strip
-install-strip: install
-	$(STRIP) '$(DESTDIR)$(PREFIX)/bin/limine'
+DISK_DIR := disk
+DISK_IMAGE := $(DISK_DIR)/iltd_disk.img
+DISK_SIZE_MB := 64
 
-.PHONY: clean
+CSRC := $(shell find kernel -name '*.c')
+SSRC := $(shell find kernel -name '*.S')
+
+OBJS := $(patsubst %.c,$(BUILD)/%.o,$(CSRC)) \
+	$(patsubst %.S,$(BUILD)/%.o,$(SSRC))
+
+.PHONY: all clean distclean run verify disk-reset
+
+all: $(ISO)
+
+$(BUILD)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD)/%.o: %.S
+	@mkdir -p $(dir $@)
+	$(CC) $(ASFLAGS) -c $< -o $@
+
+$(KERNEL): $(OBJS)
+	@mkdir -p $(dir $@)
+	$(LD) $(LDFLAGS) $(OBJS) -o $@
+
+$(LIMINE)/limine:
+	@mkdir -p $(BUILD)
+	rm -rf $(LIMINE)
+	git clone --depth=1 --branch=v8.x-binary \
+		https://github.com/limine-bootloader/limine.git $(LIMINE)
+	$(MAKE) -C $(LIMINE)
+
+$(ISO): $(KERNEL) $(LIMINE)/limine limine.conf
+	rm -rf $(ISO_ROOT)
+
+	mkdir -p $(ISO_ROOT)/boot/limine
+	mkdir -p $(ISO_ROOT)/EFI/BOOT
+
+	cp $(KERNEL) $(ISO_ROOT)/boot/kernel.elf
+	cp limine.conf $(ISO_ROOT)/boot/limine/limine.conf
+
+	cp $(LIMINE)/limine-bios.sys \
+		$(ISO_ROOT)/boot/limine/
+
+	cp $(LIMINE)/limine-bios-cd.bin \
+		$(ISO_ROOT)/boot/limine/
+
+	cp $(LIMINE)/limine-uefi-cd.bin \
+		$(ISO_ROOT)/boot/limine/
+
+	cp $(LIMINE)/BOOTX64.EFI \
+		$(ISO_ROOT)/EFI/BOOT/
+
+	cp $(LIMINE)/BOOTIA32.EFI \
+		$(ISO_ROOT)/EFI/BOOT/
+
+	xorriso -as mkisofs \
+		-b boot/limine/limine-bios-cd.bin \
+		-no-emul-boot \
+		-boot-load-size 4 \
+		-boot-info-table \
+		--efi-boot boot/limine/limine-uefi-cd.bin \
+		-efi-boot-part \
+		--efi-boot-image \
+		--protective-msdos-label \
+		$(ISO_ROOT) \
+		-o $(ISO)
+
+	$(LIMINE)/limine bios-install $(ISO)
+
+$(DISK_IMAGE): tools/create_fat32_image.py
+	@mkdir -p $(DISK_DIR)
+	python3 tools/create_fat32_image.py \
+		$(DISK_IMAGE) \
+		$(DISK_SIZE_MB)
+
+run: $(ISO) $(DISK_IMAGE)
+	qemu-system-x86_64 \
+		-machine pc \
+		-m 512M \
+		-drive file=$(DISK_IMAGE),format=raw,if=ide,index=0,media=disk \
+		-drive file=$(ISO),format=raw,if=ide,index=2,media=cdrom,readonly=on \
+		-boot order=d \
+		-serial stdio \
+		-no-reboot \
+		-no-shutdown
+
+verify: $(ISO)
+	xorriso -indev $(ISO) -find / -type f -print
+
 clean:
-	rm -f limine limine.exe
+	rm -rf $(BUILD)/kernel
+	rm -rf $(ISO_ROOT)
+	rm -f $(KERNEL)
+	rm -f $(ISO)
 
-limine: limine.c
-	$(CC) $(CFLAGS) -Wall -Wextra $(WERROR_FLAG) $(CPPFLAGS) $(LDFLAGS) -std=c99 limine.c $(LIBS) -o $@
+distclean:
+	rm -rf $(BUILD)
+
+disk-reset:
+	rm -f $(DISK_IMAGE)
+	$(MAKE) $(DISK_IMAGE)

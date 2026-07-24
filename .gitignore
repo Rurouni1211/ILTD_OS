@@ -22,4 +22,4 @@ qemu.log
 .DS_Store
 .vscode/
 .idea/
-*.swp
+*.swpbuild/
