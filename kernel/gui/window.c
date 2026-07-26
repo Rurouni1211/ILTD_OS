@@ -10,7 +10,7 @@
 #include "task/scheduler.h"
 #include "net/network.h"
 
-#define WM_MAX_WINDOWS 8
+#define WM_MAX_WINDOWS 12
 #define WM_TITLE_HEIGHT 28
 #define LOGIN_CAPACITY 32
 #define FILE_ENTRY_MAX 20
@@ -22,7 +22,11 @@ typedef enum window_kind {
     WINDOW_TERMINAL,
     WINDOW_FILES,
     WINDOW_ABOUT,
-    WINDOW_TASKS
+    WINDOW_TASKS,
+    WINDOW_IMAGE_VIEWER,
+    WINDOW_MEDIA_PLAYER,
+    WINDOW_BROWSER,
+    WINDOW_APP_CENTER
 } window_kind_t;
 
 typedef enum input_mode {
@@ -60,6 +64,10 @@ static size_t login_length;
 static int login_error;
 static int start_menu_open;
 static int selected_desktop_icon;
+static int media_playing;
+static int media_position;
+static int browser_page;
+static int image_zoom = 100;
 
 static char current_path[PATH_CAPACITY];
 static file_entry_cache_t file_entries[FILE_ENTRY_MAX];
@@ -194,6 +202,15 @@ static void open_window(window_kind_t kind) {
     }
 }
 
+void wm_open_application(const char *name) {
+    if (str_equal(name, "browser")) open_window(WINDOW_BROWSER);
+    else if (str_equal(name, "mediaplayer") || str_equal(name, "vlc")) open_window(WINDOW_MEDIA_PLAYER);
+    else if (str_equal(name, "imageviewer") || str_equal(name, "images")) open_window(WINDOW_IMAGE_VIEWER);
+    else if (str_equal(name, "appcenter") || str_equal(name, "apps")) open_window(WINDOW_APP_CENTER);
+    else if (str_equal(name, "files")) open_window(WINDOW_FILES);
+    else if (str_equal(name, "terminal")) open_window(WINDOW_TERMINAL);
+}
+
 void wm_init(void) {
     for (int i = 0; i < WM_MAX_WINDOWS; i++) windows[i].used = 0;
     dragging = -1;
@@ -226,6 +243,10 @@ void wm_create_demo_windows(void) {
     add_window("FILE MANAGER", WINDOW_FILES, 620, 75, 620, 570);
     add_window("ABOUT ILTD OS", WINDOW_ABOUT, 310, 430, 500, 230);
     add_window("TASK MANAGER", WINDOW_TASKS, 260, 105, 610, 410);
+    add_window("ILTD IMAGE VIEWER", WINDOW_IMAGE_VIEWER, 180, 90, 660, 470);
+    add_window("ILTD MEDIA PLAYER", WINDOW_MEDIA_PLAYER, 210, 105, 700, 470);
+    add_window("ILTD BROWSER", WINDOW_BROWSER, 155, 70, 820, 540);
+    add_window("ILTD APP CENTER", WINDOW_APP_CENTER, 260, 100, 680, 460);
 }
 
 int wm_is_locked(void) { return locked; }
@@ -485,6 +506,18 @@ static void handle_desktop_click(int32_t mx, int32_t my) {
     } else if (point_inside(mx, my, 30, 395, 88, 82)) {
         selected_desktop_icon = 3;
         open_window(WINDOW_TASKS);
+    } else if (point_inside(mx, my, 130, 110, 88, 82)) {
+        selected_desktop_icon = 4;
+        open_window(WINDOW_BROWSER);
+    } else if (point_inside(mx, my, 130, 205, 88, 82)) {
+        selected_desktop_icon = 5;
+        open_window(WINDOW_MEDIA_PLAYER);
+    } else if (point_inside(mx, my, 130, 300, 88, 82)) {
+        selected_desktop_icon = 6;
+        open_window(WINDOW_IMAGE_VIEWER);
+    } else if (point_inside(mx, my, 130, 395, 88, 82)) {
+        selected_desktop_icon = 7;
+        open_window(WINDOW_APP_CENTER);
     } else selected_desktop_icon = -1;
 }
 
@@ -564,6 +597,33 @@ void wm_update(void) {
                         break;
                     }
                 }
+            }
+
+            if (window->kind == WINDOW_MEDIA_PLAYER) {
+                int32_t by = window->y + window->height - 58;
+                if (point_inside(mx, my, window->x + 300, by, 70, 30)) media_playing = !media_playing;
+                else if (point_inside(mx, my, window->x + 380, by, 70, 30)) { media_playing = 0; media_position = 0; }
+                else if (point_inside(mx, my, window->x + 30, by, 240, 24)) {
+                    media_position = (mx - (window->x + 30)) * 100 / 240;
+                    if (media_position < 0) media_position = 0;
+                    if (media_position > 100) media_position = 100;
+                }
+            } else if (window->kind == WINDOW_IMAGE_VIEWER) {
+                int32_t by = window->y + 40;
+                if (point_inside(mx, my, window->x + 20, by, 70, 26) && image_zoom > 25) image_zoom -= 25;
+                else if (point_inside(mx, my, window->x + 100, by, 70, 26) && image_zoom < 300) image_zoom += 25;
+                else if (point_inside(mx, my, window->x + 180, by, 90, 26)) image_zoom = 100;
+            } else if (window->kind == WINDOW_BROWSER) {
+                int32_t by = window->y + 40;
+                if (point_inside(mx, my, window->x + 18, by, 45, 26) && browser_page > 0) browser_page--;
+                else if (point_inside(mx, my, window->x + 68, by, 45, 26) && browser_page < 2) browser_page++;
+                else if (point_inside(mx, my, window->x + 118, by, 60, 26)) browser_page = 0;
+                else if (point_inside(mx, my, window->x + 190, by, window->width - 210, 26)) browser_page = (browser_page + 1) % 3;
+            } else if (window->kind == WINDOW_APP_CENTER) {
+                int32_t row = (my - (window->y + 92)) / 70;
+                if (row == 0) open_window(WINDOW_BROWSER);
+                else if (row == 1) open_window(WINDOW_MEDIA_PLAYER);
+                else if (row == 2) open_window(WINDOW_IMAGE_VIEWER);
             }
 
             if (point_inside(mx, my, window->x, window->y, window->width, WM_TITLE_HEIGHT)) {
@@ -786,6 +846,105 @@ static void render_tasks(window_t *window) {
     gfx_draw_text(window->x + 18, window->y + window->height - 27, "Use terminal: ps | kill PID | netinfo", gfx_rgb(160,195,215), 1);
 }
 
+
+static void button(int32_t x, int32_t y, int32_t w, int32_t h, const char *label) {
+    gfx_fill_rect(x, y, w, h, gfx_rgb(22,75,110));
+    gfx_draw_rect(x, y, w, h, gfx_rgb(70,155,200));
+    gfx_draw_text(x + 8, y + h/2 - 4, label, gfx_rgb(245,248,255), 1);
+}
+
+static void render_image_viewer(window_t *window) {
+    button(window->x + 20, window->y + 40, 70, 26, "ZOOM-");
+    button(window->x + 100, window->y + 40, 70, 26, "ZOOM+");
+    button(window->x + 180, window->y + 40, 90, 26, "FIT");
+    gfx_draw_text(window->x + 290, window->y + 49, "BOOT.BMP", gfx_rgb(120,220,255), 1);
+    int32_t px = window->x + 25, py = window->y + 82;
+    int32_t pw = window->width - 50, ph = window->height - 125;
+    gfx_fill_rect(px, py, pw, ph, gfx_rgb(4,8,13));
+    gfx_draw_rect(px, py, pw, ph, gfx_rgb(55,95,125));
+    int32_t cx = px + pw/2, cy = py + ph/2;
+    int32_t size = (ph < pw ? ph : pw) * image_zoom / 180;
+    if (size > ph - 30) size = ph - 30;
+    if (size > pw - 30) size = pw - 30;
+    gfx_fill_rect(cx-size/2, cy-size/2, size, size, gfx_rgb(3,28,44));
+    gfx_draw_rect(cx-size/2, cy-size/2, size, size, gfx_rgb(65,225,255));
+    for (int r = size/8; r < size/2; r += size/8) {
+        gfx_draw_rect(cx-r, cy-r, r*2, r*2, gfx_rgb(0,110+(r%100),180));
+    }
+    gfx_draw_text(cx-58, cy-10, "ILTD IMAGE", gfx_rgb(210,250,255), 2);
+    gfx_draw_text(window->x + 24, window->y + window->height - 28, "BMP VIEWER  |  ZOOM CONTROL ACTIVE", gfx_rgb(130,255,170), 1);
+}
+
+static void render_media_player(window_t *window) {
+    int32_t vx = window->x + 24, vy = window->y + 45;
+    int32_t vw = window->width - 48, vh = window->height - 135;
+    gfx_fill_rect(vx, vy, vw, vh, gfx_rgb(2,5,8));
+    gfx_draw_rect(vx, vy, vw, vh, gfx_rgb(55,95,125));
+    int32_t cx=vx+vw/2, cy=vy+vh/2;
+    gfx_draw_text(cx-112, cy-38, "ILTD MEDIA PLAYER", gfx_rgb(90,225,255), 2);
+    gfx_draw_text(cx-92, cy, media_playing ? "PLAYING DEMO STREAM" : "READY - OPEN MEDIA", gfx_rgb(230,240,248), 1);
+    if (media_playing) {
+        for (int i=0;i<24;i++) {
+            int h=(i*17 + media_position*3)%70 + 8;
+            gfx_fill_rect(vx+45+i*22, vy+vh-h-18, 10, h, gfx_rgb(0,150+(i%5)*18,210));
+        }
+    }
+    int32_t by=window->y+window->height-58;
+    gfx_fill_rect(window->x+30,by,240,24,gfx_rgb(8,20,34));
+    gfx_fill_rect(window->x+32,by+2,236*media_position/100,20,gfx_rgb(0,185,220));
+    gfx_draw_rect(window->x+30,by,240,24,gfx_rgb(70,155,200));
+    button(window->x+300,by,70,30,media_playing?"PAUSE":"PLAY");
+    button(window->x+380,by,70,30,"STOP");
+    gfx_draw_text(window->x+480,by+10,"VOL 75%",gfx_rgb(230,240,248),1);
+}
+
+static void render_browser(window_t *window) {
+    int32_t by=window->y+40;
+    button(window->x+18,by,45,26,"<");
+    button(window->x+68,by,45,26,">");
+    button(window->x+118,by,60,26,"HOME");
+    gfx_fill_rect(window->x+190,by,window->width-210,26,gfx_rgb(245,248,252));
+    gfx_draw_rect(window->x+190,by,window->width-210,26,gfx_rgb(70,155,200));
+    const char *urls[3]={"iltd://home","iltd://about","http://example.local"};
+    gfx_draw_text(window->x+200,by+9,urls[browser_page],gfx_rgb(15,35,50),1);
+    int32_t px=window->x+18, py=window->y+78, pw=window->width-36, ph=window->height-96;
+    gfx_fill_rect(px,py,pw,ph,gfx_rgb(238,244,248));
+    if(browser_page==0){
+        gfx_draw_text(px+34,py+38,"ILTD BROWSER",gfx_rgb(15,95,145),3);
+        gfx_draw_text(px+34,py+88,"A browser built for ILTD OS",gfx_rgb(25,45,60),1);
+        gfx_fill_rect(px+34,py+125,pw-68,44,gfx_rgb(255,255,255));
+        gfx_draw_rect(px+34,py+125,pw-68,44,gfx_rgb(90,150,185));
+        gfx_draw_text(px+52,py+142,"Search the ILTD local network...",gfx_rgb(95,110,120),1);
+        gfx_draw_text(px+34,py+205,"QUICK LINKS",gfx_rgb(15,95,145),2);
+        gfx_draw_text(px+34,py+242,"[1] SYSTEM STATUS   [2] DOCUMENTS   [3] APPS",gfx_rgb(30,55,70),1);
+    }else if(browser_page==1){
+        gfx_draw_text(px+34,py+38,"ABOUT ILTD WEB",gfx_rgb(15,95,145),3);
+        gfx_draw_text(px+34,py+92,"This first browser renders native local pages.",gfx_rgb(30,55,70),1);
+        gfx_draw_text(px+34,py+118,"Next milestones: TCP, DNS, HTTP, HTML and TLS.",gfx_rgb(30,55,70),1);
+    }else{
+        gfx_draw_text(px+34,py+38,"EXAMPLE.LOCAL",gfx_rgb(15,95,145),3);
+        gfx_draw_text(px+34,py+92,"HTTP DEMO PAGE",gfx_rgb(30,55,70),2);
+        gfx_draw_text(px+34,py+130,"Network card detected. Full TCP/IP stack pending.",gfx_rgb(30,55,70),1);
+    }
+}
+
+static void render_app_center(window_t *window) {
+    gfx_draw_text(window->x+22,window->y+48,"INSTALLED APPLICATIONS",gfx_rgb(90,225,255),2);
+    const char *names[3]={"ILTD BROWSER","ILTD MEDIA PLAYER","ILTD IMAGE VIEWER"};
+    const char *desc[3]={"LOCAL WEB EXPERIENCE","VLC-STYLE MEDIA INTERFACE","BMP IMAGE VIEWER"};
+    for(int i=0;i<3;i++){
+        int32_t y=window->y+88+i*70;
+        gfx_fill_rect(window->x+22,y,window->width-44,56,gfx_rgb(8,20,34));
+        gfx_draw_rect(window->x+22,y,window->width-44,56,gfx_rgb(45,100,135));
+        gfx_fill_rect(window->x+34,y+10,36,36,gfx_rgb(20,105,150));
+        gfx_draw_text(window->x+48,y+23,"A",gfx_rgb(255,255,255),1);
+        gfx_draw_text(window->x+86,y+12,names[i],gfx_rgb(235,245,250),1);
+        gfx_draw_text(window->x+86,y+33,desc[i],gfx_rgb(145,185,210),1);
+        button(window->x+window->width-112,y+14,72,28,"OPEN");
+    }
+    gfx_draw_text(window->x+22,window->y+window->height-38,"ILTD PACKAGE SYSTEM: NATIVE APPS REGISTERED",gfx_rgb(130,255,170),1);
+}
+
 static void render_window(window_t *window, int focused) {
     if (!window->visible) return;
     uint32_t border = focused ? gfx_rgb(80,210,255) : gfx_rgb(80,100,125);
@@ -803,6 +962,10 @@ static void render_window(window_t *window, int focused) {
     if (window->kind == WINDOW_TERMINAL) render_terminal(window);
     else if (window->kind == WINDOW_FILES) render_files(window);
     else if (window->kind == WINDOW_TASKS) render_tasks(window);
+    else if (window->kind == WINDOW_IMAGE_VIEWER) render_image_viewer(window);
+    else if (window->kind == WINDOW_MEDIA_PLAYER) render_media_player(window);
+    else if (window->kind == WINDOW_BROWSER) render_browser(window);
+    else if (window->kind == WINDOW_APP_CENTER) render_app_center(window);
     else render_about(window);
 }
 
@@ -862,6 +1025,10 @@ void wm_render(void) {
     render_desktop_icon(36, 210, "TERMINAL", 1, selected_desktop_icon == 1);
     render_desktop_icon(36, 305, "ABOUT", 2, selected_desktop_icon == 2);
     render_desktop_icon(36, 400, "TASKS", 3, selected_desktop_icon == 3);
+    render_desktop_icon(136, 115, "BROWSER", 2, selected_desktop_icon == 4);
+    render_desktop_icon(136, 210, "MEDIA", 3, selected_desktop_icon == 5);
+    render_desktop_icon(136, 305, "IMAGES", 0, selected_desktop_icon == 6);
+    render_desktop_icon(136, 400, "APP CTR", 1, selected_desktop_icon == 7);
     for (int i = 0; i < WM_MAX_WINDOWS; i++) {
         if (windows[i].used) render_window(&windows[i], i == WM_MAX_WINDOWS - 1);
     }

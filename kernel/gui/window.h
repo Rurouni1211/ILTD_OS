@@ -10,5 +10,6 @@ void wm_handle_key(char character);
 void wm_update(void);
 void wm_render(void);
 int wm_is_locked(void);
+void wm_open_application(const char *name);
 
 #endif

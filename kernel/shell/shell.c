@@ -1,4 +1,5 @@
 #include "shell/shell.h"
+#include "gui/window.h"
 #include "fs/vfs.h"
 #include "fs/fat32.h"
 #include "drivers/ata.h"
@@ -59,6 +60,7 @@ static int contains(const char*text,const char*pat){if(!*pat)return 1;for(size_t
 static void print_help(void){
 println("ILTD shell commands (Linux-like subset):");
 println("help man clear reset history echo printf pwd cd ls dir tree find");
+println("browser mediaplayer vlc imageviewer appcenter apps files");
 println("mkdir rmdir touch cat head tail wc grep write rm cp mv rename stat");
 println("basename dirname uname hostname whoami id date uptime free env printenv");
 println("which type true false ps kill sleep diskinfo fatinfo fatls fatcat fatwrite");
@@ -73,6 +75,7 @@ static void unsupported(const char*cmd,const char*why){print(cmd);print(": not a
 static void execute(void){
 const char*p=line;char cmd[32],a[128],b[128],path[256],path2[256];token(&p,cmd,sizeof(cmd));if(!cmd[0])return;
 if(seq(cmd,"help")){print_help();}
+else if(seq(cmd,"browser")||seq(cmd,"mediaplayer")||seq(cmd,"vlc")||seq(cmd,"imageviewer")||seq(cmd,"appcenter")||seq(cmd,"apps")||seq(cmd,"files")){wm_open_application(cmd);print("Opened ");println(cmd);}
 else if(seq(cmd,"man")){token(&p,a,sizeof(a));show_man(a);}
 else if(seq(cmd,"clear")||seq(cmd,"reset")){out_len=0;output[0]=0;}
 else if(seq(cmd,"history")){for(size_t i=0;i<history_count;i++){print_u64(i+1);print("  ");println(history[i]);}}
